@@ -395,6 +395,7 @@ jobs:
           timeout 180 qemu-system-aarch64 -M virt -cpu max -m 2048 -accel tcg -nographic \
             -drive if=pflash,format=raw,readonly=on,file=/usr/share/AAVMF/AAVMF_CODE.fd \
             -drive if=pflash,format=raw,file=vars.fd \
+            -nic none \
             -device qemu-xhci \
             -drive if=none,id=iso,format=raw,readonly=on,file="$iso" \
             -device usb-storage,drive=iso,removable=on,bootindex=1 \
@@ -407,12 +408,73 @@ jobs:
             exit 1
           fi
 
+      - name: Build disk image (works without ISO tricks)
+        continue-on-error: true
+        run: |
+          set -euxo pipefail
+          cd build
+          find binary -xtype l -delete
+          need=$(du -sm binary | cut -f1)
+          size=$((need + need / 8 + 300))
+          rm -f zanos-arm64.img
+          truncate -s ${size}M zanos-arm64.img
+          printf 'label: gpt\nstart=2048, type=U\n' | sfdisk zanos-arm64.img
+          off=$((2048 * 512))
+          sizelimit=$(( (size - 2) * 1024 * 1024 ))
+          loop=$(losetup --find --show --offset $off --sizelimit $sizelimit zanos-arm64.img)
+          mkfs.vfat -F 32 -n ZANOS "$loop"
+          mkdir -p /mnt/zanos
+          mount "$loop" /mnt/zanos
+          cp -rL binary/. /mnt/zanos/
+          cat > /tmp/disk-embed.cfg <<'EOF'
+          search --no-floppy --set=root --file /live/filesystem.squashfs
+          set prefix=($root)/boot/grub
+          configfile ($root)/boot/grub/grub.cfg
+          EOF
+          grub-mkstandalone -O arm64-efi -o /tmp/bootaa64.efi \
+            --modules="part_gpt part_msdos fat iso9660 search search_fs_file configfile normal linux echo ls gzio" \
+            "boot/grub/grub.cfg=/tmp/disk-embed.cfg"
+          mkdir -p /mnt/zanos/EFI/BOOT
+          cp /tmp/bootaa64.efi /mnt/zanos/EFI/BOOT/BOOTAA64.EFI
+          sync
+          umount /mnt/zanos
+          losetup -d "$loop"
+          ls -lh zanos-arm64.img
+
+      - name: Boot test (disk image)
+        continue-on-error: true
+        run: |
+          set -uxo pipefail
+          cd build
+          cp /usr/share/AAVMF/AAVMF_VARS.fd vars2.fd
+          timeout 180 qemu-system-aarch64 -M virt -cpu max -m 2048 -accel tcg -nographic \
+            -drive if=pflash,format=raw,readonly=on,file=/usr/share/AAVMF/AAVMF_CODE.fd \
+            -drive if=pflash,format=raw,file=vars2.fd \
+            -nic none \
+            -drive if=none,id=hd,format=raw,readonly=on,file=zanos-arm64.img \
+            -device virtio-blk-pci,drive=hd,bootindex=1 \
+            > boot-test-disk.log 2>&1 || true
+          tail -n 40 boot-test-disk.log | tee -a build.log
+          if grep -aqiE 'GNU GRUB|Loading Linux|Linux version|Booting a command list' boot-test-disk.log; then
+            echo "DISK BOOT TEST PASSED" | tee -a build.log
+          else
+            echo "::error title=Disk boot test::the disk image did not reach the bootloader"
+            exit 1
+          fi
+
       - name: Upload ISO
         uses: actions/upload-artifact@v4
         with:
           name: ZanOS-arm64-iso
           path: build/*.iso
           compression-level: 0
+
+      - name: Upload disk image
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZanOS-arm64-disk
+          path: build/zanos-arm64.img
+          if-no-files-found: warn
 
       - name: Upload build log
         if: always()
@@ -422,4 +484,5 @@ jobs:
           path: |
             build/build.log
             build/boot-test.log
+            build/boot-test-disk.log
           if-no-files-found: ignore
