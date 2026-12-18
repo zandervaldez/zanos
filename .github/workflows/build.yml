@@ -20,7 +20,8 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             live-build debootstrap debian-archive-keyring gnupg wget apt-utils \
             squashfs-tools xorriso mtools dosfstools cpio \
-            grub-common grub-efi-arm64-bin ca-certificates
+            grub-common grub-efi-arm64-bin ca-certificates \
+            fdisk qemu-system-arm qemu-efi-aarch64
 
       - name: Configure live-build
         run: |
@@ -342,6 +343,70 @@ jobs:
           lb build 2>&1 | tee build.log
           ls -lh *.iso
 
+      - name: Fix ISO for UEFI boot
+        run: |
+          set -euxo pipefail
+          cd build
+          iso=$(ls *.iso | head -n1)
+          {
+            echo "== original ISO =="
+            xorriso -indev "$iso" -report_el_torito plain 2>&1 || true
+            sfdisk -d "$iso" 2>&1 || true
+            ls -la binary binary/live binary/boot/grub binary/EFI/boot 2>&1 || true
+          } | tee -a build.log
+          mkdir -p binary/EFI/boot binary/boot/grub
+          if ! ls binary/EFI/boot | grep -qi '^bootaa64\.efi$'; then
+            cat > /tmp/embed.cfg <<'EOF'
+          search --no-floppy --set=root --file /live/filesystem.squashfs
+          set prefix=($root)/boot/grub
+          configfile ($root)/boot/grub/grub.cfg
+          EOF
+            grub-mkstandalone -O arm64-efi -o binary/EFI/boot/bootaa64.efi \
+              --modules="part_gpt part_msdos fat iso9660 search search_fs_file configfile normal linux echo ls gzio" \
+              "boot/grub/grub.cfg=/tmp/embed.cfg"
+          fi
+          if [ ! -f binary/boot/grub/efi.img ]; then
+            dd if=/dev/zero of=binary/boot/grub/efi.img bs=1M count=16
+            mkfs.vfat binary/boot/grub/efi.img
+            mmd -i binary/boot/grub/efi.img ::EFI ::EFI/boot
+            mcopy -s -i binary/boot/grub/efi.img binary/EFI/boot/* ::EFI/boot/
+          fi
+          xorriso -as mkisofs -r -J -joliet-long -V ZANOS -cache-inodes \
+            -e boot/grub/efi.img -no-emul-boot \
+            -append_partition 2 0xef binary/boot/grub/efi.img \
+            -partition_cyl_align all \
+            -o fixed.iso binary
+          {
+            echo "== fixed ISO =="
+            xorriso -indev fixed.iso -report_el_torito plain 2>&1 || true
+            sfdisk -d fixed.iso 2>&1 || true
+          } | tee -a build.log
+          sfdisk -d fixed.iso | grep -qi 'type=ef' || echo "::warning title=ISO::no EFI partition found in fixed ISO"
+          mv -f fixed.iso "$iso"
+          ls -lh *.iso
+
+      - name: Boot test (UEFI, USB disk like UTM)
+        continue-on-error: true
+        run: |
+          set -uxo pipefail
+          cd build
+          iso=$(ls *.iso | head -n1)
+          cp /usr/share/AAVMF/AAVMF_VARS.fd vars.fd
+          timeout 180 qemu-system-aarch64 -M virt -cpu max -m 2048 -accel tcg -nographic \
+            -drive if=pflash,format=raw,readonly=on,file=/usr/share/AAVMF/AAVMF_CODE.fd \
+            -drive if=pflash,format=raw,file=vars.fd \
+            -device qemu-xhci \
+            -drive if=none,id=iso,format=raw,readonly=on,file="$iso" \
+            -device usb-storage,drive=iso,removable=on,bootindex=1 \
+            > boot-test.log 2>&1 || true
+          tail -n 40 boot-test.log | tee -a build.log
+          if grep -aqiE 'GNU GRUB|Loading Linux|Linux version|Booting a command list' boot-test.log; then
+            echo "BOOT TEST PASSED" | tee -a build.log
+          else
+            echo "::error title=Boot test::the ISO did not reach the bootloader, do not download it"
+            exit 1
+          fi
+
       - name: Upload ISO
         uses: actions/upload-artifact@v4
         with:
@@ -354,5 +419,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: build-log
-          path: build/build.log
+          path: |
+            build/build.log
+            build/boot-test.log
           if-no-files-found: ignore
