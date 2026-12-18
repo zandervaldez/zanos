@@ -67,7 +67,6 @@ jobs:
           xz-utils
           tor
           torsocks
-          torbrowser-launcher
           proxychains4
           macchanger
           nftables
@@ -83,7 +82,6 @@ jobs:
           socat
           sqlmap
           john
-          hashcat
           hydra
           aircrack-ng
           binwalk
