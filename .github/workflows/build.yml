@@ -1,0 +1,360 @@
+name: Build ZanOS
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: debian:trixie
+      options: --privileged
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install build tools
+        run: |
+          set -euxo pipefail
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            live-build debootstrap debian-archive-keyring gnupg wget apt-utils \
+            squashfs-tools xorriso mtools dosfstools cpio \
+            grub-common grub-efi-arm64-bin ca-certificates
+
+      - name: Configure live-build
+        run: |
+          set -euxo pipefail
+          mkdir -p build && cd build
+          lb config \
+            --architectures arm64 \
+            --distribution trixie \
+            --archive-areas "main contrib non-free-firmware" \
+            --binary-images iso-hybrid \
+            --bootloaders grub-efi \
+            --debian-installer none \
+            --linux-flavours arm64 \
+            --memtest none \
+            --iso-application "ZanOS" \
+            --iso-volume "ZANOS" \
+            --bootappend-live "boot=live components username=zan hostname=zanos locales=en_US.UTF-8 keyboard-layouts=us timezone=UTC quiet splash"
+
+      - name: Package list (desktop, privacy, toolkit, games)
+        run: |
+          set -euxo pipefail
+          cd build
+          mkdir -p config/package-lists
+          cat > config/package-lists/zanos.list.chroot <<'EOF'
+          xorg
+          xfce4
+          xfce4-terminal
+          lightdm
+          network-manager
+          network-manager-gnome
+          gnome-themes-extra
+          firefox-esr
+          mousepad
+          spice-vdagent
+          qemu-guest-agent
+          pipewire-audio
+          pavucontrol
+          fonts-noto-core
+          fonts-noto-cjk
+          mesa-utils
+          bzip2
+          unzip
+          p7zip-full
+          xz-utils
+          tor
+          torsocks
+          torbrowser-launcher
+          proxychains4
+          macchanger
+          nftables
+          keepassxc
+          cryptsetup
+          mat2
+          gnupg
+          secure-delete
+          nmap
+          wireshark
+          tcpdump
+          netcat-openbsd
+          socat
+          sqlmap
+          john
+          hashcat
+          hydra
+          aircrack-ng
+          binwalk
+          gdb
+          git
+          build-essential
+          python3
+          python3-pip
+          python3-venv
+          golang
+          rustc
+          cargo
+          tmux
+          neovim
+          curl
+          wget
+          htop
+          fastfetch
+          cmatrix
+          EOF
+
+      - name: System files (branding, ASCII art, firewall, MAC randomization, theme)
+        run: |
+          set -euxo pipefail
+          cd build
+          inc=config/includes.chroot
+          mkdir -p $inc/etc/NetworkManager/conf.d $inc/etc/zanos \
+                   $inc/usr/share/zanos $inc/usr/local/bin \
+                   $inc/etc/skel/.config/fastfetch \
+                   $inc/etc/skel/.config/xfce4/terminal \
+                   $inc/etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml
+
+          cat > $inc/usr/share/zanos/logo.txt <<'EOF'
+          $1                                     ...........
+                                  ............ ......
+                              .....................
+                    ...............................
+                    .......................................
+                   ........................................
+               ..............................................
+             ..................................................
+            ....................................................
+           .............................   ......................
+          .......................................................
+          ............................-=o##oo=--..--=--...........
+          ............................-=####oo----===-==-............
+             .........................-o####o--.....--o=-.........
+              ........................-=o##o=--.---------.........
+               .....................----=o#o=-..-=-.........-.....
+              ......................-ooo====-..............-=-....
+              .....................-=o#####o#@@@o=----.....==-....
+               ...................-ooooooo#oo=--------....-=-.....
+                ................-=o####ooo###oo====ooo-..-=-.......
+              ...............-=oo##############o#@@@@@=---...........
+          ...................=oo###############o#@@@@@=----........
+               ..............-=o################o@@@@@--oo-......
+               ...............-=ooooooo####oooo#oo#@=-.--=-.....
+                .... ...........-=o###########oo--......--.....
+                  .. ...............=ooo##oo=-..........-=-..
+                     .............   ........   ......-==o=-.
+                    ............                 ......-==-...
+                   ...........                     ............
+                 ..............                   ...............
+                    .............                .............
+                    ...........                    ...........
+                     ..........                    ...........
+                      .........                    ..........
+                    ..........                      ...........
+                ..............                      ...............
+                     ......                            .......
+                       ...                              ...
+                       ..                               ...
+          EOF
+
+          cat > $inc/usr/share/zanos/logo-plain.txt <<'EOF'
+                                               ...........
+                                  ............ ......
+                              .....................
+                    ...............................
+                    .......................................
+                   ........................................
+               ..............................................
+             ..................................................
+            ....................................................
+           .............................   ......................
+          .......................................................
+          ............................-=o##oo=--..--=--...........
+          ............................-=####oo----===-==-............
+             .........................-o####o--.....--o=-.........
+              ........................-=o##o=--.---------.........
+               .....................----=o#o=-..-=-.........-.....
+              ......................-ooo====-..............-=-....
+              .....................-=o#####o#@@@o=----.....==-....
+               ...................-ooooooo#oo=--------....-=-.....
+                ................-=o####ooo###oo====ooo-..-=-.......
+              ...............-=oo##############o#@@@@@=---...........
+          ...................=oo###############o#@@@@@=----........
+               ..............-=o################o@@@@@--oo-......
+               ...............-=ooooooo####oooo#oo#@=-.--=-.....
+                .... ...........-=o###########oo--......--.....
+                  .. ...............=ooo##oo=-..........-=-..
+                     .............   ........   ......-==o=-.
+                    ............                 ......-==-...
+                   ...........                     ............
+                 ..............                   ...............
+                    .............                .............
+                    ...........                    ...........
+                     ..........                    ...........
+                      .........                    ..........
+                    ..........                      ...........
+                ..............                      ...............
+                     ......                            .......
+                       ...                              ...
+                       ..                               ...
+          EOF
+
+          cat > $inc/usr/share/zanos/logo-small.txt <<'EOF'
+           ______             ___  ____
+          |__  / __ _ _ __   / _ \/ ___|
+            / / / _` | '_ \ | | | \___ \
+           / /_| (_| | | | || |_| |___) |
+          /____|\__,_|_| |_| \___/|____/
+          EOF
+
+          cp $inc/usr/share/zanos/logo-small.txt $inc/etc/motd
+          printf '\n  live . private by default\n  only test systems you own or have permission to test.\n\n' >> $inc/etc/motd
+          cp $inc/usr/share/zanos/logo-small.txt $inc/etc/issue
+          printf '\n  ZanOS \\n \\l\n\n' >> $inc/etc/issue
+
+          cat > $inc/usr/local/bin/zanos-art <<'EOF'
+          #!/bin/sh
+          printf '\033[35m'
+          cat /usr/share/zanos/logo-plain.txt
+          printf '\033[0m\n'
+          EOF
+          chmod +x $inc/usr/local/bin/zanos-art
+
+          cat > $inc/etc/skel/.config/fastfetch/config.jsonc <<'EOF'
+          {
+            "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+            "logo": {
+              "type": "file",
+              "source": "/usr/share/zanos/logo.txt",
+              "color": { "1": "magenta" },
+              "padding": { "right": 3 }
+            },
+            "modules": [
+              "title", "separator", "os", "host", "kernel", "uptime", "packages",
+              "shell", "de", "terminal", "cpu", "memory", "disk", "localip",
+              "break", "colors"
+            ]
+          }
+          EOF
+
+          cat > $inc/usr/share/zanos/fastfetch-small.jsonc <<'EOF'
+          {
+            "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+            "logo": {
+              "type": "file-raw",
+              "source": "/usr/share/zanos/logo-small.txt",
+              "padding": { "right": 2 }
+            },
+            "modules": [
+              "title", "separator", "os", "kernel", "uptime", "packages",
+              "shell", "cpu", "memory", "disk", "break", "colors"
+            ]
+          }
+          EOF
+
+          cat > $inc/etc/zanos/shell.sh <<'EOF'
+          case $- in *i*) ;; *) return 0 ;; esac
+          export PS1='\[\e[35m\]\u@zanos\[\e[0m\]:\[\e[36m\]\w\[\e[0m\]\$ '
+          alias ll='ls -lah'
+          alias tor-on='sudo systemctl start tor && echo "tor running (socks 127.0.0.1:9050)"'
+          alias myip-tor='torsocks curl -s https://check.torproject.org/api/ip'
+          if [ -z "$ZANOS_SHOWN" ] && [ -t 1 ] && command -v fastfetch >/dev/null 2>&1; then
+            export ZANOS_SHOWN=1
+            cols=${COLUMNS:-$(tput cols 2>/dev/null || echo 80)}
+            if [ "$cols" -ge 114 ]; then
+              fastfetch || true
+            else
+              fastfetch -c /usr/share/zanos/fastfetch-small.jsonc || true
+            fi
+          fi
+          EOF
+
+          cat > $inc/etc/skel/.config/xfce4/terminal/terminalrc <<'EOF'
+          [Configuration]
+          MiscDefaultGeometry=130x36
+          FontUseSystem=FALSE
+          FontName=Monospace 11
+          EOF
+
+          cat > $inc/etc/NetworkManager/conf.d/00-zanos-mac.conf <<'EOF'
+          [device]
+          wifi.scan-rand-mac-address=yes
+          [connection]
+          wifi.cloned-mac-address=random
+          ethernet.cloned-mac-address=random
+          EOF
+
+          cat > $inc/etc/nftables.conf <<'EOF'
+          #!/usr/sbin/nft -f
+          flush ruleset
+          table inet filter {
+            chain input {
+              type filter hook input priority 0; policy drop;
+              ct state established,related accept
+              iif "lo" accept
+              ip6 nexthdr icmpv6 accept
+              udp dport 68 accept
+              udp dport 546 accept
+            }
+            chain forward { type filter hook forward priority 0; policy drop; }
+            chain output  { type filter hook output priority 0; policy accept; }
+          }
+          EOF
+
+          cat > $inc/etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <channel name="xsettings" version="1.0">
+            <property name="Net" type="empty">
+              <property name="ThemeName" type="string" value="Adwaita-dark"/>
+            </property>
+          </channel>
+          EOF
+
+      - name: Hooks (branding, services)
+        run: |
+          set -euxo pipefail
+          cd build
+          mkdir -p config/hooks/live
+          cat > config/hooks/live/0100-zanos.hook.chroot <<'EOF'
+          #!/bin/sh
+          set -e
+          sed -i 's/^NAME=.*/NAME="ZanOS"/; s/^PRETTY_NAME=.*/PRETTY_NAME="ZanOS (Debian-based)"/' /etc/os-release || true
+          echo '[ -r /etc/zanos/shell.sh ] && . /etc/zanos/shell.sh' >> /etc/skel/.bashrc
+          systemctl enable nftables || true
+          systemctl enable NetworkManager || true
+          systemctl enable tor || true
+          EOF
+          chmod +x config/hooks/live/0100-zanos.hook.chroot
+
+      - name: Check generated files
+        run: |
+          set -euxo pipefail
+          cd build
+          test -s config/includes.chroot/usr/share/zanos/logo.txt
+          head -c 200 config/includes.chroot/usr/share/zanos/logo.txt
+          cat config/includes.chroot/etc/motd
+          test -s config/package-lists/zanos.list.chroot
+          grep -c . config/package-lists/zanos.list.chroot
+
+      - name: Build ISO
+        run: |
+          set -euxo pipefail
+          cd build
+          lb build 2>&1 | tee build.log
+          ls -lh *.iso
+
+      - name: Upload ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZanOS-arm64-iso
+          path: build/*.iso
+          compression-level: 0
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build/build.log
+          if-no-files-found: ignore
